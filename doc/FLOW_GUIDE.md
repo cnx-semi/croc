@@ -266,10 +266,13 @@ file you would run LVS on and submit, and `run_drc.sh --full` checks it
 automatically (`--minimal` keeps checking the unfilled `.sealed.gds.gz`, by
 design).
 
-**Expected signoff result:** zero *mandatory* violations. A block of
+**Expected signoff result:** zero *mandatory* violations. A block of 873
 RECOMMENDED-only `Pad.*` findings (bond-pad exit length / spacing) remains by
-design — they come from the vendor IO-cell pin geometry and cannot be changed
-by place-and-route; see DRC_SIGNOFF.md.
+default — they come from the vendor IO-cell pin geometry and cannot be changed
+by place-and-route. An opt-in step closes all of them at the price of a larger
+chip (`PAD_EXIT_SHIFT_UM=5 SEAL_RING_SPACE=65 ./run_finishing.sh --gds --seal
+--fill`: 2046 x 2046 um instead of 2000 x 2000, full DRC 0 findings); see
+DRC_SIGNOFF.md, "Closing them".
 
 **DRC is not the whole signoff.** Run LVS too (step 6 below); a foundry
 submission needs both. See "Is this GDS ready to submit?" in DRC_SIGNOFF.md.
@@ -315,6 +318,11 @@ explains why and what covers it.)
 | Fill (vendor + supplemental) | ~25 min |
 | **Full signoff DRC** | **~2 h** |
 | **LVS** | **~15 min** (run beside the full DRC) |
+
+**Memory.** The vendor activ fill (`--fill-activ`) grows to about 7 GB resident,
+and a full DRC with `--jobs 6` is about 7 GB in total. On a 16 GB machine run
+those one at a time: two activ fills at once were killed by the kernel
+(`Killed`, exit 137, `Out of memory` in `dmesg`) at the activ-fill step.
 
 **Don't kill detailed routing when it sits at "Number of violations = 2" for
 an hour.** It converges 26606 -> ... -> 4 -> 2, plateaus for ~10 iterations,
