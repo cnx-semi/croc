@@ -69,13 +69,15 @@ puts "CDC/Sync..."
 # The setup/hold checks on these paths are deactivated by set_clock_groups -asynchronous.
 # An additional requirement is that the max delay is below min($TCK_SYS, $TCK_JTG) 
 # to make sure any change propages within one cycle of either clock.
-# An (optional) lower delay is better for metastability recovery -> 3ns as a reasonable goal
+# An (optional) lower delay is better for metastability recovery -> 30% of the system clock
+# period as a reasonable goal (reachable at the slow corner)
+set CDC_MAX_DELAY [expr $TCK_SYS * 0.30]
 
 ## Constrain `cdc_2phase` for DMI request
-set_max_delay 3.0 -from $JTAG_ASYNC_REQ_START -to $JTAG_ASYNC_REQ_END -ignore_clock_latency
+set_max_delay $CDC_MAX_DELAY -from $JTAG_ASYNC_REQ_START -to $JTAG_ASYNC_REQ_END -ignore_clock_latency
 
 # Constrain `cdc_2phase` for DMI response
-set_max_delay 3.0 -from $JTAG_ASYNC_RSP_START -to $JTAG_ASYNC_RSP_END -ignore_clock_latency
+set_max_delay $CDC_MAX_DELAY -from $JTAG_ASYNC_RSP_START -to $JTAG_ASYNC_RSP_END -ignore_clock_latency
 
 
 #############
