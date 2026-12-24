@@ -1,8 +1,9 @@
 # Signoff DRC: known gap and the fix
 
-**Status: every MANDATORY rule passes on the flow's own output; a residual
-set of RECOMMENDED-only pad findings remains, root-caused and not fixable by
-the P&R flow (see the last sections).**
+**Status: every MANDATORY rule passes on the flow's own output. A residual
+set of 873 RECOMMENDED-only pad findings remains by default; place and route
+cannot change them, an opt-in GDS step closes all of them at the price of a
+larger chip ("Closing them", below).**
 
 `run_drc.sh --minimal` (what CI runs) passing is **not** enough to know a GDS
 is fabricable. Full signoff DRC exercises rules minimal mode explicitly
@@ -179,7 +180,7 @@ Notes from that run worth knowing:
 - The supplemental fill finished in 8 minutes for M1+M2+M3.
 
 
-## The remaining recommended `Pad.*` findings: not fixable by P&R
+## The recommended `Pad.*` findings, and how to close them
 
 | Rule | Count | What it is |
 | --- | --- | --- |
@@ -189,7 +190,9 @@ Notes from that run worth knowing:
 
 All of these are guidelines (wire-bond mechanical reliability and bonding
 procedure), gated behind `RECOMMENDED` in the rule decks. The mandatory
-neighbours (`Pad.d` pad-to-seal 7.5 um, `Pad.a1`, ...) pass.
+neighbours (`Pad.d` pad-to-seal 7.5 um, `Pad.a1`, ...) pass. Place and route
+cannot change them; a post-process on the GDS can, at the price of a larger
+chip: see "Closing them" below. By default the flow leaves them.
 
 ### Root cause (measured, not assumed)
 
@@ -203,20 +206,16 @@ neighbours (`Pad.d` pad-to-seal 7.5 um, `Pad.a1`, ...) pass.
   A 3 um exit can never satisfy a 7 um exit-length rule, and a router cannot
   lengthen a hard macro's own pin. The M2 count additionally includes the IO
   cell's internal M2 routing.
-
-- `Pad.d1R` is exactly 18 per die side on all four sides, with the pad edge
-  about 8 um from the IO cell's own Activ (rule wants 11.2 um). Same
-  signature: fixed vendor-cell geometry. Moving the bond pad outward to gain
-  the 3 um would detach it from the cell's fixed 70 x 3 um `pad` pin, so it is
-  not a usable knob. (Inferred from the violation coordinates and the
-  `place_bondpad -offset {5.0 -70.0}` geometry; not separately experimented.)
+- `Pad.d1R` is exactly 18 per die side on all four sides: the pad opening is
+  8.1 um from the IO cell's own Activ (rule wants 11.2 um). Same signature:
+  fixed vendor-cell geometry.
 - `Pad.dR` is a single location on the south edge reported four times: the pad
   opening is 7.7 um from the seal ring's inner edge against the recommended
   25 um. The *mandatory* `Pad.d` (7.5 um) passes, but with only 0.2 um of
   margin. Keep that in mind if anything near the padring or the
   `SEAL_RING_SPACE` / die-size parameters in `run_finishing.sh` is changed.
 
-### What was tried: pad-net NDR on Metal2 (no effect)
+### What was tried first: pad-net NDR on Metal2 (no effect)
 
 The plausible router-side lever is a non-default rule giving the nets that
 touch `pad_*` instances a wider Metal2 (`create_ndr` + `assign_ndr` in
@@ -237,7 +236,100 @@ router has no influence on them. The NDR was therefore **removed again**: it
 adds routing risk and runtime for zero measured benefit. `04_routing.tcl` is
 stock.
 
-### Realistic ways to close them (none are P&R tuning)
+### Closing them: move each bond pad outward (opt-in)
+
+The pad pin of the IO cell is 3 um long, but nothing requires the bond pad to
+sit right on it. `scripts/pad_exit_fix.py` moves each of the 64 bond pads
+`S` um toward the die edge and fills the gap it leaves with metal on Metal2,
+Metal3, Metal4 and TopMetal1, as wide as the pad. No vendor cell is modified.
+The added metal lies where the pad's own plates were before the move, so it
+brings no new neighbour and no new net; it only keeps the pad connected to the
+cell's pin. The result is a 70 x (70 + S) um plate with the pad opening at its
+outer end.
+
+What each rule asks for, and what `S` buys:
+
+| Rule | Class | Pad geometry | Condition |
+| --- | --- | --- | --- |
+| `Pad.fR_*` 7 um exit | recommended | exit metal is 3 um pin + `S` bridge | `S` >= 4 |
+| `Pad.d1R` 11.2 um to Activ | recommended | opening to the cell's Activ is 8.1 um + `S` | `S` >= 3.1 |
+| `Pad.d` 7.5 um to seal ring | **mandatory** | opening to seal ring is 7.7 um - `S` + (gap - 42 um) | gap >= 42 + `S` |
+| `Pad.dR` 25 um to seal ring | recommended | same | gap >= 59.3 + `S` |
+
+"gap" is `SEAL_RING_SPACE`, the die edge to seal ring distance. The pads move
+*toward* the seal ring, so the ring has to move out with them or the mandatory
+`Pad.d` fails. The chip frame therefore grows by 2 x gap increase:
+
+| `PAD_EXIT_SHIFT_UM` | `SEAL_RING_SPACE` | Chip | Area | `Pad.*` findings left |
+| --- | --- | --- | --- | --- |
+| 0 (default) | 42 (default) | 2000 x 2000 um | 4.00 mm2 | 873 |
+| 5 | 47 (default with a shift) | 2010 x 2010 um | 4.04 mm2 | `Pad.dR` only (pad rules checked, full DRC not run) |
+| 5 | 65 | 2046 x 2046 um | 4.19 mm2 | **0** |
+
+```sh
+cd klayout
+PAD_EXIT_SHIFT_UM=5 SEAL_RING_SPACE=65 ./run_finishing.sh --gds --seal --fill
+./run_drc.sh --full --jobs 4
+```
+
+`run_finishing.sh` refuses a shift below 4 (too short to help) and a seal gap
+below 42 + shift (mandatory rule). The step reads the raw `out/<PROJ_NAME>.gds.gz`
+and writes `out/<PROJ_NAME>.padexit.gds.gz`, so repeating `--seal` never moves
+the pads twice.
+
+**Verification** (shift 5, seal gap 65, on the golden routing; run in a
+scratch copy of `klayout/` so the default outputs stayed untouched):
+
+| Check | Result |
+| --- | --- |
+| Fill (vendor + supplemental) | completed; 2046 x 2046 um frame |
+| `run_drc.sh --full --jobs 6`, all tables incl. `maximal`, antenna | **0 violations**: "KLayout DRC Check Passed", all 33 tables, 0 in the maximal rule set (the default layout has 873 findings); 148 min with 6 workers |
+| LVS (`run_lvs.sh`) | **PASSED**, same verdict as the default layout: 65 of 65 circuit types match, structural check identical (34,200 instances, 318 anchor nets, 12 rounds) |
+| Pad rules alone (`pad` table and the exact rule code), shift 5 / seal gap 47 | `Pad.fR_*`, `Pad.d1R`: 0; mandatory `Pad.d`: 0; `Pad.dR`: the same single location as in the default layout |
+| `pad` table run again on the saved final GDS (`run_drc.py --table=pad`, 76 s) | **0 findings**. The same run on the default layout gives 797 (581 / 64 / 64 / 88), the numbers of its full run |
+| Pad geometry measured on the saved final GDS without the deck (`scripts/pad_audit.py`, 3 s) | all 64 pads pass every `Pad.*` rule it covers, with the margins below. On the default layout it gives the known failures |
+| Is the DRC'd file the saved file? | yes: the polygon counts of the six fill layers (activ, gatpoly, M1-M4, TM1) in the saved GDS equal the counts in the full run's log, and differ from the default layout's |
+
+Measured by `scripts/pad_audit.py` on the final filled GDS (identical for all 64
+pads, on all four sides):
+
+| | Default (gap 42 um) | Shift 5, gap 65 um | Rule |
+| --- | --- | --- | --- |
+| Exit metal depth, M2 / M3 / M4 / TM1 | 3.00 um | 8.00 um | >= 7.0 (recommended) |
+| Pad opening to Activ | 8.135 um | 13.135 um | >= 11.2 (recommended) |
+| Pad opening to seal ring Activ | 7.735 um | 25.735 um | >= 7.5 (mandatory), >= 25.0 (recommended) |
+
+The margins on the recommended rules are 1.0, 1.9 and 0.7 um, and 18.2 um on the
+mandatory one. The geometry is on-grid and deterministic, so a margin that small
+is exact, but a later change loses a rule again: a shift below 4 um loses
+`Pad.fR_*`, and with shift 5 a seal gap below 64.3 um loses `Pad.dR` and one
+below 47 um the mandatory `Pad.d`. `pad_audit.py <gds>` shows this in seconds
+after any such change; the full DRC stays the signoff. IHP's `--precheck_drc`
+mode only removes checks (every use of `PRECHECK_DRC` in the rule decks is an
+exclusion), so a clean full run implies a clean precheck; it was not run
+separately on this layout.
+
+**Limits, stated plainly:**
+
+- The chip is larger than the 2000 x 2000 um (4 mm2) the floorplan is written
+  for (`01_floorplan.tcl`). Whether a shuttle slot accepts 2010 or 2046 um is
+  for the organiser. These rules are recommendations, so this is a trade of
+  chip area against fewer findings, not a fix for something blocking.
+- **Staying at 2000 um** needs a smaller OpenROAD die instead: `chipW`/`chipH`
+  in `01_floorplan.tcl` of 1906 with shift 5 (gap 47) closes everything but
+  `Pad.dR`. That removes 1.6 % of core area (core utilization is 44 % after
+  CTS), so it should fit, but it means re-running OpenROAD and signoff
+  (about 6 h). It was **not run**; the pad geometry is the same as in the
+  verified 2010 um case, the core is not. Closing `Pad.dR` as well inside 2000
+  um would need a 1870 um die.
+- After the step the GDS pad positions no longer match the OpenROAD database
+  (the pads are 5 um further out). Timing and parasitic extraction come from the
+  database and do not see the bridge metal: 5 x 70 um of extra plate on each of
+  four layers per pad, about 7 % more plate area on a pad net.
+- Run the whole signoff (fill, `run_drc.sh --full`, `run_lvs.sh`) on the
+  output; fill depends on the layout.
+
+### Other ways to close them
 
 - Use a bond-pad / IO-cell variant whose pad pin is at least 7 um long
   (a PDK/IP change; worth raising upstream: the 3 um pin vs the 7 um
@@ -246,9 +338,6 @@ stock.
   construction (fixed-offset bond pad on the vendor IO cell) is what the
   upstream croc flow ships unmodified. Whether a given shuttle accepts them is
   the foundry's decision; see "Is this GDS ready to submit?" below.
-- A GDS-level patch (adding metal under each bond pad) is possible in principle
-  but would have to be spacing-checked 873 times next to power rails, ESD
-  structures and neighbouring pads; poor risk/benefit for a non-blocking rule.
 
 ## Is this GDS ready to submit?
 
@@ -265,7 +354,7 @@ PDK's own runners:
 | IHP step | What it runs | Status of this layout |
 | --- | --- | --- |
 | Minimal pre-check DRC | `run_drc.py --precheck_drc --no_offgrid --no_angle --disable_extra_rules --no_recommended` | **Passed, 0 violations**, run with exactly these flags on `croc.filled.gds.gz` (71 min with 6 workers), on the final layout including the SRAM power fix. croc's `run_drc.sh --minimal`, which uses similar but not identical flags, also passes. |
-| Regular DRC | `run_drc.py` with all rules, recommended ones included | 873 findings, every one a recommended `Pad.*` rule (this document) |
+| Regular DRC | `run_drc.py` with all rules, recommended ones included | default flow: 873 findings, every one a recommended `Pad.*` rule. With `PAD_EXIT_SHIFT_UM=5 SEAL_RING_SPACE=65`: **0 findings**, on a 2046 x 2046 um chip (see above) |
 | Regular LVS | `run_lvs.py --layout=<gds> --netlist=<cdl>` | **Passed**, with a caveat: 65 of 65 circuit types match in KLayout and a structural cross-check finds the standard-cell connectivity identical, but KLayout's own top-level matcher leaves about 1% of pairs unresolved (interchangeable cells). `klayout/run_lvs.sh`; details in [LVS.md](LVS.md). |
 
 What that means for the 873 recommended findings:
@@ -275,9 +364,9 @@ What that means for the 873 recommended findings:
   for foundry prechecks"), so the `Pad.*` findings do not appear in it.
 - They do appear in the regular DRC. The guidance does not say whether
   recommended-rule findings there are tolerated, so **ask the foundry or shuttle
-  organiser before relying on it**. They cannot be removed from this flow
-  anyway (see the previous section): closing them means different IO / bond pad
-  cells, not more place-and-route.
+  organiser before relying on it**. Place and route cannot remove them; the
+  opt-in pad step can, if the shuttle accepts a chip of 2010 or 2046 um
+  instead of 2000 um (previous section).
 
 Two things to know about the LVS result before relying on it. IHP's guidance
 runs the PDK's `run_lvs.py` against a schematic netlist; this flow adds a

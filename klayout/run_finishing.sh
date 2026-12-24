@@ -32,7 +32,42 @@ source "../env.sh"
 # Technology
 ###############
 
-SEAL_RING_SPACE=42
+# Gap between the OpenROAD die edge and the seal ring's outer edge, per side.
+# 42 um puts the bond pad openings 7.7 um from the seal ring's active area; the
+# mandatory pad-to-seal-ring rule (Pad.d) is 7.5 um.
+SEAL_RING_BASE=42
+
+# Optional: move every bond pad PAD_EXIT_SHIFT_UM outward (integer um) and
+# bridge the gap with metal, which closes the recommended Pad.fR_* and Pad.d1R
+# findings (scripts/pad_exit_fix.py, doc/DRC_SIGNOFF.md). 0 (default) leaves the
+# pads where OpenROAD placed them. 4 is the least that works, 5 is used and
+# verified. The seal ring moves out with the pads by default, so the chip
+# grows by 2 * PAD_EXIT_SHIFT_UM unless the OpenROAD die is made smaller.
+PAD_EXIT_SHIFT_UM="${PAD_EXIT_SHIFT_UM:-0}"
+if [[ ! "$PAD_EXIT_SHIFT_UM" =~ ^[0-9]+$ ]]; then
+    echo "[ERROR][KLayout] PAD_EXIT_SHIFT_UM must be a whole number of um, got '$PAD_EXIT_SHIFT_UM'" >&2
+    exit 1
+fi
+if (( PAD_EXIT_SHIFT_UM > 0 && PAD_EXIT_SHIFT_UM < 4 )); then
+    echo "[ERROR][KLayout] PAD_EXIT_SHIFT_UM=$PAD_EXIT_SHIFT_UM is too small: the exit metal is 3 um + shift and" \
+         "Pad.fR_* wants 7 um (use 0 for off, or at least 4)" >&2
+    exit 1
+fi
+
+# Seal ring gap. Default: base + pad shift, which keeps the pad-to-seal-ring
+# spacing as it is without the shift. Set SEAL_RING_SPACE=65 with a shift of 5
+# to also meet the recommended 25 um pad-to-seal-ring spacing (Pad.dR).
+SEAL_RING_SPACE="${SEAL_RING_SPACE:-$(( SEAL_RING_BASE + PAD_EXIT_SHIFT_UM ))}"
+if [[ ! "$SEAL_RING_SPACE" =~ ^[0-9]+$ ]]; then
+    echo "[ERROR][KLayout] SEAL_RING_SPACE must be a whole number of um, got '$SEAL_RING_SPACE'" >&2
+    exit 1
+fi
+if (( SEAL_RING_SPACE < SEAL_RING_BASE + PAD_EXIT_SHIFT_UM )); then
+    echo "[ERROR][KLayout] SEAL_RING_SPACE=$SEAL_RING_SPACE leaves the bond pads closer than 7.5 um to the" \
+         "seal ring (Pad.d, mandatory): need at least $(( SEAL_RING_BASE + PAD_EXIT_SHIFT_UM )) with" \
+         "PAD_EXIT_SHIFT_UM=$PAD_EXIT_SHIFT_UM" >&2
+    exit 1
+fi
 
 ##############################
 # Helper Functions (inline)
@@ -54,12 +89,22 @@ Options:
     --fill-activ        Add activ filling to metal-filled GDS (takes a long time)
     --fill              Add metal and activ filling to sealed GDS (takes a long time)
 
+Environment:
+    PAD_EXIT_SHIFT_UM   Move the bond pads this many um outward and bridge the gap
+                        with metal (default 0 = off). Closes the recommended
+                        Pad.fR_* and Pad.d1R findings. The seal ring moves out
+                        with the pads: the chip grows by 2x this value.
+    SEAL_RING_SPACE     Die edge to seal ring gap in um (default 42 + shift)
+
 Examples:
     # Convert DEF to GDS
     ./run_finishing.sh --gds
 
     # Convert DEF to GDS and add seal ring
     ./run_finishing.sh --gds --seal
+
+    # Same, with the bond pad exit fix (2010 x 2010 um chip)
+    PAD_EXIT_SHIFT_UM=5 ./run_finishing.sh --gds --seal
 
 EOF
     exit 0
@@ -185,11 +230,34 @@ gen_seal_ring() {
 }
 
 
+pad_exit() {
+    run_cmd "echo [INFO][KLayout] Moving bond pads outward by ${PAD_EXIT_SHIFT_UM} um"
+    local die_w die_h
+    if [[ "$DRYRUN" -eq 1 ]]; then
+        die_w='$die_width'
+        die_h='$die_height'
+    else
+        derive_seal_dimensions
+        die_w="$die_width"
+        die_h="$die_height"
+    fi
+    run_cmd "python3 scripts/pad_exit_fix.py \
+        out/${PROJ_NAME}.gds.gz out/${PROJ_NAME}.padexit.gds.gz \
+        $PAD_EXIT_SHIFT_UM $die_w $die_h $TOP_DESIGN \
+        > out/pad_exit.log"
+}
+
+
 merge_seal_ring() {
+    local chip_gds="out/${PROJ_NAME}.gds.gz"
+    if [[ "$PAD_EXIT_SHIFT_UM" -gt 0 ]]; then
+        pad_exit
+        chip_gds="out/${PROJ_NAME}.padexit.gds.gz"
+    fi
     run_cmd "echo [INFO][KLayout] Merging seal ring"
     run_cmd "klayout -nc -rx -zz \
         -rm scripts/merge_sealring.py \
-        -rd chip_gds=out/${PROJ_NAME}.gds.gz \
+        -rd chip_gds=${chip_gds} \
         -rd seal_gds=out/seal_ring.gds.gz \
         -rd dx_um=$SEAL_RING_SPACE \
         -rd dy_um=$SEAL_RING_SPACE \

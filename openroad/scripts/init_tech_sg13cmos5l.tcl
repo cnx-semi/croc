@@ -20,7 +20,19 @@ set pdk_io_lef    $::env(PDK_DIR_LEF_IOS)
 set pdk_pad_lef   $::env(PDK_DIR_LEF_BOND)
 
 # LIB
-define_corners tt ff
+# ss is needed: the design is about 1.6x slower there than at tt. The public
+# mirror (ihp13/pdk) has no slow libraries, so they come from the PDK checkout.
+define_corners tt ff ss
+set ss_libs [list $::env(PDK_LIB_SS_CELLS) $::env(PDK_LIB_SS_IOS)]
+foreach file [glob -directory $pdk_sram_lib RM_IHPSG13*_typ_1p20V_25C.lib] {
+	lappend ss_libs $::env(PDK_DIR_LIB_SS_SRAMS)/[string map {_typ_1p20V_25C _slow_1p08V_125C} [file tail $file]]
+}
+foreach lib $ss_libs {
+	if {![file exists $lib]} {
+		error "Missing slow-corner library $lib. Set IHP_PDK_ROOT or run: git submodule update --init --recursive"
+	}
+	read_liberty -corner ss $lib
+}
 
 puts "Init standard cells"
 read_liberty -corner tt ${pdk_cells_lib}/$::env(PDK_STDCELL_LIB_TT_FILE)
@@ -51,8 +63,18 @@ foreach file [glob -directory $pdk_sram_lef RM_IHPSG13*.lef] {
 	read_lef "$file"
 }
 
-# Set layers used for estimate_parasitics
+# Wire RC used by estimate_parasitics.
+# The LEF capacitances have no coupling to neighbouring wires and come out at
+# about half of what RC extraction finds on the routed design, so repair_design and
+# repair_timing would work with wires that are far too light. These values are a
+# least-squares fit of the extracted capacitance over all nets (per layer, via
+# capacitance spread over the wires, plus about 5 %). Units: kOhm/um, pF/um.
+# The resistance is the LEF value (sheet resistance / minimum width).
+# run_sta.sh checks the result with the real extraction.
 proc setDefaultParasitics {} {
+	set_layer_rc -layer Metal2 -resistance 5.15E-04 -capacitance 1.55E-04
+	set_layer_rc -layer Metal3 -resistance 5.15E-04 -capacitance 1.90E-04
+	set_layer_rc -layer Metal4 -resistance 5.15E-04 -capacitance 1.85E-04
 	set_wire_rc -clock -layer Metal3
 	set_wire_rc -signal -layer Metal3
 }

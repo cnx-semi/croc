@@ -86,3 +86,6 @@
 #/openroad/src
 #yosys
 /yosys/out
+# run_tapeout.sh
+/tapeout/
+/tapeout-logs/

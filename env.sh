@@ -67,6 +67,10 @@ case "$CROC_PDK" in
         export PDK_BONDPAD_LEF="bondpad5l_70x70.lef"
         export PDK_BONDPAD_GDS="bondpad5l_70x70.gds"
         export KLAYOUT_PATH="$IHP_PDK_DIR/libs.tech/klayout"
+        # Slow corner: not in the public mirror, read from the PDK checkouts
+        export PDK_LIB_SS_CELLS="$IHP_G2_DIR/libs.ref/sg13g2_stdcell/lib/sg13g2_stdcell_slow_1p08V_125C.lib"
+        export PDK_LIB_SS_IOS="$IHP_CMOS5L_DIR/libs.ref/sg13cmos5l_io/lib/sg13cmos5l_io_slow_1p08V_3p0V_125C.lib"
+        export PDK_DIR_LIB_SS_SRAMS="$IHP_G2_DIR/libs.ref/sg13g2_sram/lib"
         ;;
     sg13g2)
         export IHP_PDK_DIR="$IHP_G2_DIR"
