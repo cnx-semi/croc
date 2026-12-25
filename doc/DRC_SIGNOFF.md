@@ -5,6 +5,11 @@ set of 873 RECOMMENDED-only pad findings remains by default; place and route
 cannot change them, an opt-in GDS step closes all of them at the price of a
 larger chip ("Closing them", below).**
 
+**`run_tapeout.sh` ([TAPEOUT.md](TAPEOUT.md)) uses that opt-in step. On the
+layout of 25 December 2026 (50 MHz, 2046 x 2046 um) the full DRC, recommended
+rules included, has 0 findings.** The measurements below are from the earlier
+October layout.
+
 `run_drc.sh --minimal` (what CI runs) passing is **not** enough to know a GDS
 is fabricable. Full signoff DRC exercises rules minimal mode explicitly
 disables, and on the stock flow output it found 9 real, mandatory metal-density

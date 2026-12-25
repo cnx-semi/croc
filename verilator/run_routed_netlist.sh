@@ -27,7 +27,16 @@ verilator -Wno-fatal -Wno-style -Wno-BLKANDNBLK -Wno-WIDTHEXPAND -Wno-WIDTHTRUNC
     "$B/io.v" \
     "$B/routed.v" ../rtl/test/croc_soc_routed_wrapper.sv > "$B/build.log" 2>&1 \
     || { grep -E '%Error' "$B/build.log" | head -20 >&2; echo "[ERROR][SIM] build failed, see verilator/$B/build.log" >&2; exit 1; }
-[[ $# -gt 0 ]] || set -- ../sw/bin/helloworld.hex ../sw/bin/test/*.hex
+if [[ $# -eq 0 ]]; then
+    set -- ../sw/bin/helloworld.hex
+    for hex in ../sw/bin/test/*.hex; do
+        # test_idma waits forever on a chip without the optional iDMA
+        if [[ "$hex" == */test_idma.hex ]] && grep -q "iDMAEnable *= *1.b0" ../rtl/croc_pkg.sv; then
+            echo "SKIPPED test_idma.hex: iDMAEnable is 0 in rtl/croc_pkg.sv"; continue
+        fi
+        set -- "$@" "$hex"
+    done
+fi
 fail=0
 for hex in "$@"; do
     log="$B/$(basename "$hex" .hex).log"
