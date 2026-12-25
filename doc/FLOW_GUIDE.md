@@ -19,6 +19,9 @@ The viewer helper is `croc-view` — run `croc-view list` to see every target.
 
 ---
 
+
+> For the complete path to a submittable GDS see [TAPEOUT.md](TAPEOUT.md).
+
 ## Which PDK is used
 
 Two different things, from two different places:
@@ -185,8 +188,10 @@ grep -c '\[ERROR' logs/*.log             # all zero
 wc -c reports/04_croc_route_drc.rpt      # 0 bytes = no routing violations
 ```
 
-The `[WARNING RSZ-0062] Unable to repair all setup violations` message is
-expected — the SDC asks for 100 MHz, which is aggressive for this technology.
+`[WARNING RSZ-0062] Unable to repair all setup violations` during placement or
+CTS is not a failure: later stages repair further. What counts is `run_sta.sh`,
+which times the routed design with extracted RC at ss, tt and ff (50 MHz target,
+see [TAPEOUT.md](TAPEOUT.md)).
 The simulation testbench runs at 20 MHz.
 
 ---
