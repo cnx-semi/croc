@@ -34,7 +34,8 @@ puts "Clocks..."
 set TCK_SYS 20.0
 create_clock -name clk_sys -period $TCK_SYS [get_ports clk_i]
 
-set TCK_JTG 25.0
+# 33 MHz: TDO has half a period, and its pad alone takes 5 ns at ss with 15 pF
+set TCK_JTG 30.0
 create_clock -name clk_jtg -period $TCK_JTG [get_ports jtag_tck_i]
 
 set TCK_RTC 50.0
